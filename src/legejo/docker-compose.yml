@@ -1,0 +1,126 @@
+# ============================================================
+# Legejo 1.53.1 for TOS 7 (#1083)
+# - Upstream: https://github.com/jularboolean/legejo
+#   (AGPL-3.0, see upstream-LICENSE.txt; gh API agrees,
+#   LICENSE text itself settles it).
+#   Image definition is the upstream repo itself (Dockerfile
+#   at the repo root, v1.53.1 tag; the upstream compose file
+#   is a single-container SQLite setup -- this package
+#   follows it, pinning the version tag and adding
+#   user 1000:1000).
+# - Image: slurvdjur/legejo:1.53.1 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-24: amd64
+#   58,461,689 B
+#   sha256:4c446eef2bad223183d05593d1cb2180aecbdeed2cd8db951378131f934ed161,
+#   arm64 58,413,498 B
+#   sha256:8d587e9e4a98c6f8797e19d8a0d5bd3624afb3ed8855d61f871f892fd09006ee;
+#   manifest index sha256:7a7083bb7cda10cb852043acb3cb044b74f147f6a80123527c2ba4ea63139df1.
+#   The version tag 1.53.1 is pinned; latest is prohibited.
+#   It is the official image — the upstream CI
+#   (.github/workflows/release.yml at v1.53.1) builds amd64
+#   + arm64 natively on version tags and publishes them to
+#   Docker Hub as slurvdjur/legejo (1.53.1/1.53/1/latest),
+#   the Hub description links legejo.se and
+#   github.com/jularboolean/legejo, and the image labels
+#   carry source https://github.com/jularboolean/legejo.
+#   1.53.1 is the newest stable release (GitHub v1.53.1,
+#   2026-12-22); no newer stable tag exists.
+# - License: AGPL-3.0 (LICENSE, 34,523 B,
+#   sha256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0).
+#   The image also bundles kepubify (pgaskin/kepubify v4.0.4,
+#   sha256-verified in the Dockerfile) for Kobo KEPUB
+#   conversion and ESPDIC dictionary data (CC BY 3.0); both
+#   are disclosed in the .lang.
+# - Single container, one published port: Web UI + API + OPDS
+#   + Kobo/KOReader sync on 3000 inside, 18734 on the NAS
+#   (the x-app-meta web port). Plain HTTP, no TLS. State
+#   lives only in /data (legejo.db with WAL, books/, covers/,
+#   thumbs/, kepub/, avatars/, exports/, cache/, languages/).
+#   No external DB or service in the default configuration:
+#   SQLite is built in, PostgreSQL and S3 are opt-in only.
+# - Non-root: the image has no USER declaration (image
+#   default is root), so the compose file sets user
+#   "1000:1000". There is NO entrypoint script to bypass:
+#   the stock CMD is the binary itself (["legejo"]), so
+#   user 1000:1000 alone is enough. The binary does no chown,
+#   creates no users and writes only under /data (verified
+#   from the v1.53.1 source: main.rs, db.rs, storage.rs,
+#   setup.rs, healthcheck.rs). Port 3000 is non-privileged.
+#   The D18 residual risk (review lab creating appdata
+#   root-owned, so /data is not writable for uid 1000) is the
+#   same shape as loglook #1073 -- the process dies at
+#   startup while opening legejo.db, and the package relies
+#   on the TOS installer's chown (Loki #107 precedent). See
+#   research/terramaster-apps-legejo.md section 4.
+# - Auth (S4): there are NO fixed default credentials.
+#   First run asks the first visitor to create the admin
+#   account in the browser (POST /api/auth/setup, password
+#   at least 8 chars, Argon2 hash in the users table). There
+#   is NO time window (unlike Seawise's 5 minutes), but
+#   until an account exists the first visitor can claim it,
+#   so the admin must be created right after starting.
+#   Self-registration is off by default. Kobo sync needs a
+#   public address set on the Admin page; without it, use
+#   the web reader and OPDS on the LAN. Disclosed in all
+#   26 langs.
+# - Telemetry (C8): none (no telemetry SDK, no update check
+#   anywhere in the upstream source). No outbound calls at
+#   startup in the default configuration. Outbound calls are
+#   all feature-triggered: Open Library / Libris metadata
+#   lookup on book upload, legejo.se language packs only
+#   when an admin installs one. Federation, MCP, the
+#   LibrAIrian, mail, OIDC, metrics and the public instance
+#   list are all off by default and unset here, so they make
+#   no calls.
+# - Books are uploaded into the library (it does not read an
+#   existing folder); a fresh library holds only The Legejo
+#   Cookbook manual. Audiobooks need turning on at the Admin
+#   page. Federation is off by default and stays off here:
+#   no public address is set, so the instance cannot
+#   federate.
+# - /tmp is intentionally NOT bind-mounted: the image's own
+#   /tmp stays as it is (the app writes no durable state
+#   there; kepubify falls back to plain EPUB if its temp
+#   area is not writable).
+# - Healthcheck: the image ships a HEALTHCHECK (the binary's
+#   own `legejo healthcheck` subcommand probing /api/health
+#   over loopback: 30s/5s/30s). The compose healthcheck
+#   repeats the same probe with the same values. No
+#   exemption is needed: the binary itself is the probe
+#   tool. /api/health returns "ok" and needs no auth.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: slurvdjur/legejo:1.53.1
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    ports:
+      - "18734:3000"
+    # Healthcheck: same probe as the image's built-in
+    # HEALTHCHECK (the binary's own `legejo healthcheck`
+    # subcommand calling GET /api/health over loopback,
+    # 30s/5s/30s). /api/health needs no auth and returns
+    # "ok". No exemption is needed: the binary itself is
+    # the probe tool. No entrypoint override: there is no
+    # entrypoint script in the image; the stock CMD is the
+    # binary itself (["legejo"]), so user 1000:1000 alone
+    # runs it as uid 1000 (see the header comment and
+    # research/terramaster-apps-legejo.md section 4).
+    healthcheck:
+      test: ["CMD", "legejo", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18734
+    protocol: http
